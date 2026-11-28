@@ -50,6 +50,6 @@ Lines are never edited or deleted, because lockfiles record them. To remove a sk
 
 - **Check**, on every pull request: each line validates, its content matches its tree digest, and its licence is the one the content names and OSI-approved.
 - **Refresh**, daily at 06:17 UTC and by hand: lists every repository in `repositories.txt` again and opens a pull request from the `refresh` branch with the new lines.
-- **Deploy**, on every push to main: checks the index again, writes `search.json` and deploys the files and the page.
+- **Deploy**, on every push to main: checks the index again, writes `search.json`, writes `stars.json` (each listed GitHub repository's star count, which `skilletor ui` reads for its suggestions), and deploys the files and the page.
 
 `skilletor-index` is skilletor's index tool, installed from [skilletor's releases](https://github.com/wintermuteturbo/skilletor-releases) at the version and checksum pinned in `.github/actions/skilletor-index/action.yml`.
