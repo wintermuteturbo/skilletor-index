@@ -39,11 +39,33 @@ jobs:
         run: skilletor-index check . --osi
       - name: Write the search file
         run: skilletor-index search .
+      # The skull screen names the most-starred listed repositories (D141). The counts sit in a
+      # file of their own because installed readers refuse a new field in the search file. A
+      # repository the API can't read is left out and named, and the deploy goes on.
+      - name: Write the star counts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          stars='{}'
+          while read -r url; do
+            case "$url" in https://github.com/*/*) ;; *) continue ;; esac
+            repo=${url#https://github.com/}
+            repo=${repo%/}
+            repo=${repo%.git}
+            if count=$(gh api "repos/$repo" --jq .stargazers_count) && [[ $count =~ ^[0-9]+$ ]]; then
+              stars=$(jq -c --arg repo "$repo" --argjson count "$count" '. + {($repo): $count}' <<<"$stars")
+            else
+              echo "::warning::No star count for $repo, so stars.json leaves it out."
+            fi
+          done < repositories.txt
+          jq -S . <<<"$stars" > stars.json
+          echo "stars.json names $(jq length stars.json) repositories."
       - name: Assemble the files to serve
         run: |
           set -euo pipefail
           mkdir _site
-          cp config.json search.json _headers index.html browse.css browse.js _site/
+          cp config.json search.json stars.json _headers index.html browse.css browse.js _site/
           if [ -d packages ]; then cp -R packages _site/; fi
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
