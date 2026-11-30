@@ -139,4 +139,7 @@ query.addEventListener("input", () => {
   });
 });
 more.addEventListener("click", drawMore);
+// The website's search box opens this page as `?q=<words>`, so it starts filtered by them.
+const asked = new URLSearchParams(location.search).get("q");
+if (asked) query.value = asked;
 load();
