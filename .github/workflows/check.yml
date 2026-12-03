@@ -1,7 +1,8 @@
 # Checks every pull request: config.json and each package file validate, each version's content
 # matches its tree digest, and its licence is the one its content names and OSI-approved (D107,
 # D136). The refresh workflow runs it by hand on its own pull request, since a pull request opened
-# with the workflow token starts no workflow. Actions are pinned by commit.
+# with the workflow token starts no workflow. When Check passes, the Merge workflow merges a pull
+# request that is its author's own (D136). Actions are pinned by commit.
 name: Check
 
 on:
@@ -23,3 +24,71 @@ jobs:
       - uses: ./.github/actions/skilletor-index
       - name: Check the index
         run: skilletor-index check . --osi
+
+  # A pull request that adds repositories to repositories.txt hears what each would list, and
+  # fails when one would list nothing (D137). Each is listed into a copy of the base, so a line
+  # the pull request appends itself, as `skilletor publish` does, doesn't hide its skill. The
+  # Merge workflow posts the preview as a comment, since a fork's pull request can't comment.
+  preview:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    # The daily refresh lists all 24 listed repositories in about 12 minutes.
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The pull request merged into its base, and the base, its first parent.
+          fetch-depth: 2
+      - uses: ./.github/actions/skilletor-index
+      - name: List each repository the pull request adds
+        run: |
+          set -euo pipefail
+          added=$(git diff --no-color --unified=0 HEAD^1 HEAD -- repositories.txt |
+            sed -n 's/^+\([^+]\)/\1/p')
+          if [ -z "$added" ]; then
+            echo "The pull request adds no repository."
+            exit 0
+          fi
+          base="$RUNNER_TEMP/base"
+          git worktree add --quiet --detach "$base" HEAD^1
+          mkdir -p "$RUNNER_TEMP/preview"
+          failed=0
+          while read -r remote owner; do
+            [ -n "$remote" ] || continue
+            args=("$remote" "$base")
+            [ -z "$owner" ] || args+=(--owner "$owner")
+            status=0
+            output=$(skilletor-index list "${args[@]}" 2>&1) || status=$?
+            echo "$output"
+            # The lines this repository appended, and none of an earlier one's.
+            git -C "$base" add --intent-to-add --all -- packages
+            lines=$(git -C "$base" diff --no-color --unified=0 -- packages | sed -n 's/^+{/{/p')
+            git -C "$base" add --all -- packages
+            {
+              if [ "$status" = 0 ] && [ -n "$lines" ]; then
+                echo "**\`$remote\`** would list:"
+                echo
+                echo "| Package | Version | Licence |"
+                echo "|---|---|---|"
+                jq -r '"| `\(.name)` | \(.version) | \(.license) |"' <<<"$lines"
+              else
+                failed=1
+                echo "**\`$remote\`** would list nothing, so Check fails:"
+              fi
+              echo
+              echo '```text'
+              echo "$output"
+              echo '```'
+              echo
+            } >> "$RUNNER_TEMP/preview/preview.md"
+          done <<<"$added"
+          exit "$failed"
+      - name: Keep the preview for the Merge workflow
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: preview
+          path: ${{ runner.temp }}/preview/preview.md
+          if-no-files-found: ignore
+          retention-days: 7

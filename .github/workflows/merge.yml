@@ -1,0 +1,116 @@
+# Once Check passes on a pull request, merges it when everything it changes is its author's own
+# (D136): lines appended under their scopes, their GitHub login and each organization they are a
+# public member of, whose sources are those owners' GitHub repositories, and those owners'
+# repositories appended to repositories.txt. `skilletor-index owns` decides. The daily refresh's
+# pull request merges once Check passes on it. Anything else waits for a maintainer, and the pull
+# request gets a comment saying why, with Check's preview of each repository it adds (D137).
+#
+# It runs main's files, never the pull request's: the pull request is fetched only as git objects
+# for `owns` to read, and skilletor-index comes from main's action. A merge with the workflow
+# token starts no workflow, so this starts Deploy itself. Actions are pinned by commit.
+name: Merge
+
+on:
+  workflow_run:
+    workflows: [Check]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+  # Check's preview, and starting Deploy.
+  actions: write
+
+jobs:
+  merge:
+    # A failed Check merges nothing, but may carry a preview to post.
+    if: contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # owns compares the pull request with the commit where it left main.
+          fetch-depth: 0
+      - uses: ./.github/actions/skilletor-index
+      - name: Merge the pull request, or say why it waits
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          EVENT: ${{ github.event.workflow_run.event }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+        run: |
+          set -euo pipefail
+          pr=$(gh pr list --state open --limit 200 \
+            --json number,author,headRefName,isCrossRepository,headRefOid |
+            jq -c --arg sha "$HEAD_SHA" 'map(select(.headRefOid == $sha)) | first // empty')
+          if [ -z "$pr" ]; then
+            echo "No open pull request has $HEAD_SHA at its head."
+            exit 0
+          fi
+          number=$(jq -r .number <<<"$pr")
+          login=$(jq -r .author.login <<<"$pr")
+          marker="<!-- skilletor-index merge -->"
+          comment="$RUNNER_TEMP/comment.md"
+          echo "$marker" > "$comment"
+          if [ "$EVENT" = pull_request ] &&
+            gh run download "$RUN_ID" --name preview --dir "$RUNNER_TEMP/preview" 2>/dev/null; then
+            # A comment holds at most 65,536 characters.
+            head -c 60000 "$RUNNER_TEMP/preview/preview.md" >> "$comment"
+          fi
+
+          merge=false
+          if [ "$CONCLUSION" != success ]; then
+            echo "Check failed on $HEAD_SHA, so #$number doesn't merge."
+          elif [ "$EVENT" = workflow_dispatch ]; then
+            # The refresh workflow's pull request, from this repository's refresh branch.
+            from=$(jq -r '[.headRefName, .author.login, .isCrossRepository] | map(tostring) | join(" ")' <<<"$pr")
+            if [ "$from" = "refresh app/github-actions false" ]; then
+              merge=true
+            fi
+          elif [ "$EVENT" = pull_request ]; then
+            # The pull request's commits, as objects: nothing of it is checked out or run.
+            git fetch --quiet --no-tags origin "refs/pull/$number/head"
+            if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then
+              echo "#$number has moved on from $HEAD_SHA, and Check runs again on its new head."
+              exit 0
+            fi
+            git worktree add --quiet --no-checkout --detach "$RUNNER_TEMP/pr" "$HEAD_SHA"
+            base=$(git merge-base origin/main "$HEAD_SHA")
+            orgs=$(gh api --paginate "users/$login/orgs" --jq '.[].login' | paste -sd , -)
+            status=0
+            why=$(cd "$RUNNER_TEMP/pr" &&
+              skilletor-index owns --base "$base" --scopes "$login${orgs:+,$orgs}" 2>&1) || status=$?
+            echo "$why"
+            {
+              if [ "$status" = 0 ]; then
+                merge=true
+                echo "Everything this pull request changes is its author's own, so it merges itself (D136):"
+              else
+                echo "This pull request waits for a maintainer, since not everything it changes is its author's own (D136):"
+              fi
+              echo
+              echo '```text'
+              echo "$why"
+              echo '```'
+            } >> "$comment"
+          fi
+
+          # One comment per pull request, brought up to date on each new head.
+          if [ "$(wc -l < "$comment")" -gt 1 ]; then
+            id=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments" --jq \
+              ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$marker\"))) | .id" |
+              tail -n 1)
+            if [ -n "$id" ]; then
+              gh api --method PATCH "repos/$GH_REPO/issues/comments/$id" -F "body=@$comment" > /dev/null
+            else
+              gh pr comment "$number" --body-file "$comment"
+            fi
+          fi
+          if [ "$merge" = true ]; then
+            gh pr merge "$number" --squash --match-head-commit "$HEAD_SHA"
+            gh workflow run deploy.yml --ref main
+          fi
