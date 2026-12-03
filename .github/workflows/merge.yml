@@ -1,9 +1,10 @@
 # Once Check passes on a pull request, merges it when everything it changes is its author's own
 # (D136): lines appended under their scopes, their GitHub login and each organization they are a
 # public member of, whose sources are those owners' GitHub repositories, and those owners'
-# repositories appended to repositories.txt. `skilletor-index owns` decides. The daily refresh's
-# pull request merges once Check passes on it. Anything else waits for a maintainer, and the pull
-# request gets a comment saying why, with Check's preview of each repository it adds (D137).
+# repositories appended to repositories.txt. `skilletor-index owns` decides. Anything else waits
+# for a maintainer, and the pull request gets a comment saying why, with Check's preview of each
+# repository it adds (D137). The refresh workflow merges its own pull request: a run the workflow
+# token starts, as its Check is, never starts this one.
 #
 # It runs main's files, never the pull request's: the pull request is fetched only as git objects
 # for `owns` to read, and skilletor-index comes from main's action. A merge with the workflow
@@ -24,7 +25,9 @@ permissions:
 jobs:
   merge:
     # A failed Check merges nothing, but may carry a preview to post.
-    if: contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      contains(fromJSON('["success", "failure"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -39,13 +42,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          EVENT: ${{ github.event.workflow_run.event }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           CONCLUSION: ${{ github.event.workflow_run.conclusion }}
         run: |
           set -euo pipefail
           pr=$(gh pr list --state open --limit 200 \
-            --json number,author,headRefName,isCrossRepository,headRefOid |
+            --json number,author,headRefOid |
             jq -c --arg sha "$HEAD_SHA" 'map(select(.headRefOid == $sha)) | first // empty')
           if [ -z "$pr" ]; then
             echo "No open pull request has $HEAD_SHA at its head."
@@ -56,8 +58,7 @@ jobs:
           marker="<!-- skilletor-index merge -->"
           comment="$RUNNER_TEMP/comment.md"
           echo "$marker" > "$comment"
-          if [ "$EVENT" = pull_request ] &&
-            gh run download "$RUN_ID" --name preview --dir "$RUNNER_TEMP/preview" 2>/dev/null; then
+          if gh run download "$RUN_ID" --name preview --dir "$RUNNER_TEMP/preview" 2>/dev/null; then
             # A comment holds at most 65,536 characters.
             head -c 60000 "$RUNNER_TEMP/preview/preview.md" >> "$comment"
           fi
@@ -65,13 +66,7 @@ jobs:
           merge=false
           if [ "$CONCLUSION" != success ]; then
             echo "Check failed on $HEAD_SHA, so #$number doesn't merge."
-          elif [ "$EVENT" = workflow_dispatch ]; then
-            # The refresh workflow's pull request, from this repository's refresh branch.
-            from=$(jq -r '[.headRefName, .author.login, .isCrossRepository] | map(tostring) | join(" ")' <<<"$pr")
-            if [ "$from" = "refresh app/github-actions false" ]; then
-              merge=true
-            fi
-          elif [ "$EVENT" = pull_request ]; then
+          else
             # The pull request's commits, as objects: nothing of it is checked out or run.
             git fetch --quiet --no-tags origin "refs/pull/$number/head"
             if [ "$(git rev-parse FETCH_HEAD)" != "$HEAD_SHA" ]; then

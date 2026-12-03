@@ -1,9 +1,10 @@
 # Daily, lists every repository in repositories.txt again and opens a pull request from the
 # `refresh` branch with the lines it appended (D109); run it by hand to refresh now. The branch
 # is rebuilt from main each run, so one pull request carries every new line until it merges.
-# A pull request opened with the workflow token starts no workflow, so this runs the check on
-# the branch itself. Opening it needs the repository's "Allow GitHub Actions to create and
-# approve pull requests" setting. Actions are pinned by commit.
+# A pull request opened with the workflow token starts no workflow, and a run that token starts
+# never starts the Merge workflow, so this checks its own pull request with `check --osi`, merges
+# it (D136) and starts Deploy. Opening it needs the repository's "Allow GitHub Actions to create
+# and approve pull requests" setting. Actions are pinned by commit.
 name: Refresh
 
 on:
@@ -40,6 +41,7 @@ jobs:
           skilletor-index refresh . | tee "$RUNNER_TEMP/appended.txt"
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
       - name: Propose the new lines
+        id: propose
         run: |
           set -euo pipefail
           if [ -z "$(git status --porcelain -- packages)" ]; then
@@ -65,7 +67,17 @@ jobs:
           else
             gh pr edit refresh --body-file "$RUNNER_TEMP/body.md"
           fi
-          gh workflow run check.yml --ref refresh
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Check the new lines and merge them
+        if: steps.propose.outputs.head != ''
+        env:
+          HEAD_SHA: ${{ steps.propose.outputs.head }}
+        # Fetching every listed version's source took about 7 minutes at 1,700 versions.
+        run: |
+          set -euo pipefail
+          skilletor-index check . --osi
+          gh pr merge refresh --squash --match-head-commit "$HEAD_SHA"
+          gh workflow run deploy.yml --ref main
       - name: Fail when a repository couldn't be listed
         if: steps.refresh.outputs.status != '0'
         run: |
