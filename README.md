@@ -30,10 +30,15 @@ scopes = ["@wintermuteturbo"]
 
 ## Add your skills
 
-- **Propose a repository:** open a pull request that adds its URL to `repositories.txt`, one repository per line. A repository outside GitHub is followed by a space and the owner whose scope its skills take. Once it merges, the daily refresh lists the repository's skills, and their later versions as they're tagged.
+- **Propose a repository:** open a pull request that adds its URL to `repositories.txt`, one repository per line. A repository outside GitHub is followed by a space and the owner whose scope its skills take. The pull request gets a comment listing what the index would list from it, each skill with its version and licence, or why nothing qualifies, and its check fails when nothing would. Once it merges, the daily refresh lists the repository's skills, and their later versions as they're tagged.
 - **Publish a skill:** run `skilletor publish` in the skill's repository. It opens a pull request with the skill's line, and adds the repository to `repositories.txt`, so later versions are refreshed too.
 
-Every pull request runs `skilletor-index check --osi`, and a maintainer merges it.
+Every pull request runs `skilletor-index check --osi`. Once it passes, a pull request that is all your own merges itself:
+
+- **Your scopes** are your GitHub login and each organization you're a public member of.
+- **Your own changes** are lines appended to `packages/@<scope>/` for one of your scopes, each from a GitHub repository of that scope's owner, and your scopes' GitHub repositories appended to `repositories.txt`. Your first such pull request claims your scope.
+
+Anything else waits for a maintainer, and the pull request's comment says why: lines in another scope, a repository someone else owns or one outside GitHub, a changed or removed line, or any other file.
 
 ## Removing a listing
 
@@ -48,7 +53,8 @@ Lines are never edited or deleted, because lockfiles record them. To remove a sk
 | `repositories.txt` | The repositories the daily refresh lists |
 | `index.html`, `browse.js`, `browse.css` | The page at `https://index.skilletor.bartoldi.xyz/` that lists the index and filters it as `skilletor search` does; `?q=<words>` opens it filtered by those words |
 
-- **Check**, on every pull request: each line validates, its content matches its tree digest, and its licence is the one the content names and OSI-approved.
+- **Check**, on every pull request: each line validates, its content matches its tree digest, and its licence is the one the content names and OSI-approved. For each repository a pull request adds to `repositories.txt`, it lists what `skilletor-index list` would list.
+- **Merge**, when Check finishes: merges a pull request that `skilletor-index owns` finds is all its author's own, and the refresh's pull request, then starts Deploy; comments on any other pull request why it waits, with Check's preview of the repositories it adds.
 - **Refresh**, daily at 06:17 UTC and by hand: lists every repository in `repositories.txt` again and opens a pull request from the `refresh` branch with the new lines.
 - **Deploy**, on every push to main: checks the index again, writes `search.json`, writes `stars.json` (each listed GitHub repository's star count, which `skilletor ui` reads for its suggestions), and deploys the files and the page.
 
