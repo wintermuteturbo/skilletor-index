@@ -1,7 +1,7 @@
 # Checks every pull request: config.json and each package file validate, each version's content
 # matches its tree digest, and its licence is the one its content names and OSI-approved (D107,
-# D136). The refresh workflow runs it by hand on its own pull request, since a pull request opened
-# with the workflow token starts no workflow. When Check passes, the Merge workflow merges a pull
+# D136). The refresh workflow checks its own pull request itself, since a pull request opened with
+# the workflow token starts no workflow. When Check passes, the Merge workflow merges a pull
 # request that is its author's own (D136). Actions are pinned by commit.
 name: Check
 

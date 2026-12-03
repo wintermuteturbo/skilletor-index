@@ -54,8 +54,8 @@ Lines are never edited or deleted, because lockfiles record them. To remove a sk
 | `index.html`, `browse.js`, `browse.css` | The page at `https://index.skilletor.bartoldi.xyz/` that lists the index and filters it as `skilletor search` does; `?q=<words>` opens it filtered by those words |
 
 - **Check**, on every pull request: each line validates, its content matches its tree digest, and its licence is the one the content names and OSI-approved. For each repository a pull request adds to `repositories.txt`, it lists what `skilletor-index list` would list.
-- **Merge**, when Check finishes: merges a pull request that `skilletor-index owns` finds is all its author's own, and the refresh's pull request, then starts Deploy; comments on any other pull request why it waits, with Check's preview of the repositories it adds.
-- **Refresh**, daily at 06:17 UTC and by hand: lists every repository in `repositories.txt` again and opens a pull request from the `refresh` branch with the new lines.
+- **Merge**, when Check finishes: merges a pull request that `skilletor-index owns` finds is all its author's own, then starts Deploy; comments on any other pull request why it waits, with Check's preview of the repositories it adds.
+- **Refresh**, daily at 06:17 UTC and by hand: lists every repository in `repositories.txt` again, opens a pull request from the `refresh` branch with the new lines, checks them as Check does and merges it.
 - **Deploy**, on every push to main: checks the index again, writes `search.json`, writes `stars.json` (each listed GitHub repository's star count, which `skilletor ui` reads for its suggestions), and deploys the files and the page.
 
 `skilletor-index` is skilletor's index tool, installed from [skilletor's releases](https://github.com/wintermuteturbo/skilletor-releases) at the version and checksum pinned in `.github/actions/skilletor-index/action.yml`.
