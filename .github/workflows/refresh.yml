@@ -25,7 +25,7 @@ jobs:
   refresh:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    # Listing 24 repositories again took about 12 minutes.
+    # Listing 25 repositories again took about 3 minutes.
     timeout-minutes: 60
     env:
       GH_TOKEN: ${{ github.token }}
@@ -72,10 +72,10 @@ jobs:
         if: steps.propose.outputs.head != ''
         env:
           HEAD_SHA: ${{ steps.propose.outputs.head }}
-        # Fetching every listed version's source took about 7 minutes at 1,700 versions.
+        # Only the lines the refresh appended are fetched: the commit before it is main (D181).
         run: |
           set -euo pipefail
-          skilletor-index check . --osi
+          skilletor-index check . --osi --base HEAD~1
           gh pr merge refresh --squash --match-head-commit "$HEAD_SHA"
           gh workflow run deploy.yml --ref main
       - name: Fail when a repository couldn't be listed

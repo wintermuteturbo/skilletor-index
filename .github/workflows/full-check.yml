@@ -1,0 +1,28 @@
+# Weekly, fetches every listed version's source again and checks its tree digest and licence, as
+# Check did for every pull request before `check --base` (D181): pull requests and deploys fetch
+# only the lines they add, so this is what notices content that has gone since a line was checked,
+# such as a deleted repository or a force-pushed commit. Run it by hand to check now. A failure
+# names each line; nothing is changed or deployed. Actions are pinned by commit.
+name: Full check
+
+on:
+  schedule:
+    - cron: "43 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    # Every line took about 1 to 2.5 minutes at 2,000 versions.
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/skilletor-index
+      - name: Check every line of the index
+        run: skilletor-index check . --osi
