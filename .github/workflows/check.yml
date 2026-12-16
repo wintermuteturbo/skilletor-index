@@ -1,8 +1,11 @@
-# Checks every pull request: config.json and each package file validate, each version's content
-# matches its tree digest, and its licence is the one its content names and OSI-approved (D107,
-# D136). The refresh workflow checks its own pull request itself, since a pull request opened with
-# the workflow token starts no workflow. When Check passes, the Merge workflow merges a pull
-# request that is its author's own (D136). Actions are pinned by commit.
+# Checks every pull request: config.json and each package file validate, and each line the pull
+# request adds has content matching its tree digest and a licence that is the one its content
+# names and OSI-approved (D107, D136). Lines already on main aren't fetched again, and a line main
+# has may change only to be yanked (`check --base`, D181, D182); the Full check workflow fetches
+# every line weekly. Run by hand, it checks every line. The refresh workflow checks its own pull
+# request itself, since a pull request opened with the workflow token starts no workflow. When
+# Check passes, the Merge workflow merges a pull request that is its author's own (D136). Actions
+# are pinned by commit.
 name: Check
 
 on:
@@ -15,15 +18,25 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
-    # Fetching every listed version's source took about 7 minutes at 1,700 versions.
+    # Fetching every listed version's source took about 1 to 2.5 minutes at 2,000 versions.
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The pull request merged into its base, and the base, its first parent.
+          fetch-depth: 2
       - uses: ./.github/actions/skilletor-index
       - name: Check the index
-        run: skilletor-index check . --osi
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            skilletor-index check . --osi --base HEAD^1
+          else
+            skilletor-index check . --osi
+          fi
 
   # A pull request that adds repositories to repositories.txt hears what each would list, and
   # fails when one would list nothing (D137). Each is listed into a copy of the base, so a line
@@ -32,7 +45,7 @@ jobs:
   preview:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    # The daily refresh lists all 24 listed repositories in about 12 minutes.
+    # The daily refresh lists all 25 listed repositories in about 3 minutes.
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

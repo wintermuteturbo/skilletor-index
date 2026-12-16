@@ -11,6 +11,8 @@ on:
 
 permissions:
   contents: read
+  # Finding the last successful deploy, the check's base.
+  actions: read
 
 # One deploy at a time, never cancelled halfway.
 concurrency:
@@ -21,7 +23,8 @@ jobs:
   deploy:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    # The check fetches every listed version's source: about 7 minutes at 1,700 versions.
+    # The check fetches only the lines added since the last deploy; every line, when there is no
+    # earlier deploy, took about 1.5 minutes at 2,000 versions.
     timeout-minutes: 45
     environment:
       name: index
@@ -33,32 +36,71 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The last deploy's commit, the check's base.
+          fetch-depth: 0
       - uses: ./.github/actions/skilletor-index
-      # A push straight to main skips the pull request's check, so nothing deploys unchecked.
+      # A push straight to main skips the pull request's check, so nothing deploys unchecked. Only
+      # the lines added since the last successful deploy are fetched, and a line it had may change
+      # only to be yanked (D181, D182); the Full check workflow fetches every line weekly. With no
+      # earlier deploy in the history, every line is fetched.
       - name: Check the index
-        run: skilletor-index check . --osi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          base=$(gh run list --workflow deploy.yml --branch main --status success --limit 1 \
+            --json headSha --jq '.[0].headSha // empty')
+          if [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "Checking the lines added since $base, the last deploy."
+            skilletor-index check . --osi --base "$base"
+          else
+            echo "No earlier deploy in the history, so every line is checked."
+            skilletor-index check . --osi
+          fi
       - name: Write the search file
         run: skilletor-index search .
       # The skull screen names the most-starred listed repositories (D141). The counts sit in a
-      # file of their own because installed readers refuse a new field in the search file. A
-      # repository the API can't read is left out and named, and the deploy goes on.
+      # file of their own because installed readers before 0.10 refuse a new field in the search
+      # file. They are read 100 repositories to a GraphQL query, each query 1 of the token's 1,000
+      # points an hour. A repository the API can't read is left out and named, and the deploy
+      # goes on.
       - name: Write the star counts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          stars='{}'
+          repos=()
           while read -r url; do
             case "$url" in https://github.com/*/*) ;; *) continue ;; esac
             repo=${url#https://github.com/}
             repo=${repo%/}
             repo=${repo%.git}
-            if count=$(gh api "repos/$repo" --jq .stargazers_count) && [[ $count =~ ^[0-9]+$ ]]; then
-              stars=$(jq -c --arg repo "$repo" --argjson count "$count" '. + {($repo): $count}' <<<"$stars")
-            else
-              echo "::warning::No star count for $repo, so stars.json leaves it out."
-            fi
+            repos+=("$repo")
           done < repositories.txt
+          stars='{}'
+          for ((i = 0; i < ${#repos[@]}; i += 100)); do
+            batch=("${repos[@]:i:100}")
+            query='query {'
+            for j in "${!batch[@]}"; do
+              owner=$(jq -Rn --arg s "${batch[j]%%/*}" '$s')
+              name=$(jq -Rn --arg s "${batch[j]#*/}" '$s')
+              query+=" r$j: repository(owner: $owner, name: $name) { stargazerCount }"
+            done
+            query+=' }'
+            # A repository it can't read is an error beside the others' data, which gh prints
+            # before it exits 1.
+            response=$(gh api graphql -f query="$query" 2>/dev/null) || true
+            [ -n "$response" ] || response='{}'
+            for j in "${!batch[@]}"; do
+              count=$(jq -r --arg key "r$j" '.data[$key].stargazerCount // empty' <<<"$response" 2>/dev/null || true)
+              if [[ $count =~ ^[0-9]+$ ]]; then
+                stars=$(jq -c --arg repo "${batch[j]}" --argjson count "$count" '. + {($repo): $count}' <<<"$stars")
+              else
+                echo "::warning::No star count for ${batch[j]}, so stars.json leaves it out."
+              fi
+            done
+          done
           jq -S . <<<"$stars" > stars.json
           echo "stars.json names $(jq length stars.json) repositories."
       - name: Assemble the files to serve

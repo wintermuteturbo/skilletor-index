@@ -10,8 +10,8 @@ runs:
     - name: Install skilletor-index
       shell: bash
       env:
-        VERSION: "0.3.1"
-        SHA256: "c4b4b4ff3fdcb1f1fb095d4be428a5e71c919a5e5b5b296ea9f7024352444b66"
+        VERSION: "0.10.0"
+        SHA256: "b2003e09ccaad3931c5ee8f95481ea2b71f8642091998360147756d5017cc57e"
         TARGET: x86_64-unknown-linux-musl
       run: |
         set -euo pipefail
